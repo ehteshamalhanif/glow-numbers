@@ -62,7 +62,6 @@
   var glowOn = true;
   var userPos = null, centered = false, map = null, errMsg = '';
   var NONE = ['==', ['get', 'housenumber'], '__none__'];
-  var GLOW_IDS = ['hn-badge', 'hn-soft', 'hn-glow'];
 
   var statusEl = document.getElementById('status');
   var glowBtn = document.getElementById('glow');
@@ -80,40 +79,92 @@
     return { type: 'Polygon', coordinates: [pts] };
   }
 
+  var srcName = null, hlSig = '';
+
+  function ringTouches(ring, R) {
+    var kx = 111320 * Math.cos(userPos.lat * Math.PI / 180), ky = 110540;
+    var n = ring.length, pts = new Array(n), minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, i, j;
+    for (i = 0; i < n; i++) {
+      var x = (ring[i][0] - userPos.lng) * kx, y = (ring[i][1] - userPos.lat) * ky;
+      pts[i] = [x, y];
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+    }
+    if (maxx < -R || minx > R || maxy < -R || miny > R) return false;
+    var inside = false;
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      var xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if ((yi > 0) !== (yj > 0) && 0 < xi + (xj - xi) * (0 - yi) / (yj - yi)) inside = !inside;
+    }
+    if (inside) return true;
+    for (i = 0; i < n; i++) {
+      var a = pts[i], b = pts[(i + 1) % n];
+      var dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
+      var t = l ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / l)) : 0;
+      var px = a[0] + t * dx, py = a[1] + t * dy;
+      if (Math.sqrt(px * px + py * py) <= R) return true;
+    }
+    return false;
+  }
+
+  function geomTouches(g, R) {
+    if (!g) return false;
+    if (g.type === 'Polygon') return ringTouches(g.coordinates[0], R);
+    if (g.type === 'MultiPolygon') return g.coordinates.some(function (poly) { return ringTouches(poly[0], R); });
+    return false;
+  }
+
+  // Fill every building that touches the circle around the user.
+  function updateHighlight() {
+    if (!map || !srcName || !map.getSource('hl')) return;
+    var fc = { type: 'FeatureCollection', features: [] };
+    if (glowOn && userPos) {
+      try {
+        var feats = map.querySourceFeatures(srcName, { sourceLayer: 'building' });
+        var R = ranges[ri];
+        feats.forEach(function (f) {
+          if (geomTouches(f.geometry, R)) fc.features.push({ type: 'Feature', properties: {}, geometry: f.geometry });
+        });
+      } catch (e) {}
+    }
+    var sig = [fc.features.length, ranges[ri], glowOn, userPos ? userPos.lat.toFixed(6) + userPos.lng.toFixed(6) : '', pi].join('|');
+    if (sig !== hlSig) { hlSig = sig; map.getSource('hl').setData(fc); }
+  }
+
   function updateGlow() {
     if (!map || !map.getLayer('hn-glow')) return;
     var ring = { type: 'FeatureCollection', features: [] };
     if (glowOn && userPos) {
       var poly = circlePoly(userPos.lat, userPos.lng, ranges[ri]);
-      var inside = ['within', poly];
-      GLOW_IDS.forEach(function (id) { map.setFilter(id, inside); });
+      map.setFilter('hn-glow', ['within', poly]);
       ring.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: poly.coordinates[0] } });
     } else {
-      GLOW_IDS.forEach(function (id) { map.setFilter(id, NONE); });
+      map.setFilter('hn-glow', NONE);
     }
     map.getSource('ring').setData(ring);
+    updateHighlight();
   }
 
   function updateColors() {
     if (!map || !map.getLayer('hn-glow')) return;
     var c = palettes[pi].c;
-    map.setPaintProperty('hn-badge', 'circle-color', rgb(c));
-    map.setPaintProperty('hn-badge', 'circle-stroke-color', rgb(c));
-    map.setPaintProperty('hn-soft', 'text-color', rgb(c));
-    map.setPaintProperty('hn-soft', 'text-halo-color', rgb(c));
-    map.setPaintProperty('hn-glow', 'text-color', rgb(c, 100));
+    map.setPaintProperty('hl-glow', 'line-color', rgb(c));
+    map.setPaintProperty('hl-fill', 'fill-color', rgb(c));
+    map.setPaintProperty('hl-edge', 'line-color', rgb(c, 70));
     map.setPaintProperty('hn-glow', 'text-halo-color', rgb(c));
     map.setPaintProperty('ring', 'line-color', rgb(c));
   }
 
   function setGlowVisibility() {
     var v = glowOn ? 'visible' : 'none';
-    GLOW_IDS.concat(['ring']).forEach(function (id) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v); });
+    ['hl-glow', 'hl-fill', 'hl-edge', 'hn-glow', 'ring'].forEach(function (id) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v);
+    });
   }
 
   function updateStatus() {
     if (!map || !userPos || errMsg) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v9';
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v10';
   }
 
   glowBtn.onclick = function () {
@@ -166,19 +217,23 @@
         paint: { 'line-color': '#262c35', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12, 0.5, 20, 14] } },
       { id: 'bld', type: 'fill', source: src, 'source-layer': 'building', minzoom: 13,
         paint: { 'fill-color': '#1b1f27', 'fill-outline-color': '#2d333d' } },
-      { id: 'hn-badge', type: 'circle', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
-        paint: { 'circle-radius': zSize(12, 26), 'circle-color': rgb(c), 'circle-opacity': 0.22, 'circle-blur': 0.6,
-                 'circle-stroke-color': rgb(c), 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.55 } },
-      { id: 'hn-soft', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
-        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(15, 25), 'text-allow-overlap': true, 'text-ignore-placement': true },
-        paint: { 'text-color': rgb(c), 'text-halo-color': rgb(c), 'text-halo-width': 5, 'text-halo-blur': 5, 'text-opacity': 0.35 } },
+      { id: 'hl-glow', type: 'line', source: 'hl',
+        layout: { 'line-join': 'round' },
+        paint: { 'line-color': rgb(c), 'line-width': 10, 'line-blur': 9, 'line-opacity': 0.75 } },
+      { id: 'hl-fill', type: 'fill', source: 'hl',
+        paint: { 'fill-color': rgb(c), 'fill-opacity': 0.92 } },
+      { id: 'hl-edge', type: 'line', source: 'hl',
+        layout: { 'line-join': 'round' },
+        paint: { 'line-color': rgb(c, 70), 'line-width': 1.5 } },
       { id: 'hn-glow', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
-        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(15, 25), 'text-allow-overlap': true, 'text-ignore-placement': true },
-        paint: { 'text-color': rgb(c, 100), 'text-halo-color': rgb(c), 'text-halo-width': 1.5, 'text-halo-blur': 1.5 } },
+        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(16, 30), 'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': '#0a0f18', 'text-halo-color': rgb(c), 'text-halo-width': 3 } },
       { id: 'ring', type: 'line', source: 'ring',
         paint: { 'line-color': rgb(c), 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [2, 3] } }
     ];
     style.sources.ring = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+    style.sources.hl = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+    srcName = src;
     delete style.sprite;
 
     map = new maplibregl.Map({
@@ -187,10 +242,12 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
-      statusEl.textContent = userPos ? 'Live location · v9' : 'Finding your location…';
+      statusEl.textContent = userPos ? 'Live location · v10' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);
+    map.on('idle', updateHighlight);
+    map.on('sourcedata', function (e) { if (e.sourceId === srcName && e.isSourceLoaded) updateHighlight(); });
     map.on('error', function (e) {
       var er = e && e.error;
       if (er && !er.status) { errMsg = 'Map error: ' + String(er.message || er).slice(0, 70); statusEl.textContent = errMsg; }

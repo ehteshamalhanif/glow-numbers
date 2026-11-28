@@ -21,7 +21,7 @@
   .bottom {
     position: fixed; z-index: 1000; left: 12px; right: 12px;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 34px);
-    display: flex; justify-content: space-between; pointer-events: none;
+    display: flex; gap: 8px; justify-content: space-between; pointer-events: none;
   }
   .bar > *, .bottom > * { pointer-events: auto; }
   .chip, button {
@@ -39,12 +39,14 @@
   <button id="glow">Glow</button>
 </div>
 <div class="bottom">
-  <button id="locate">Locate me</button>
-  <button id="color">Color: Yellow</button>
+  <button id="locate">Locate</button>
+  <button id="range">Range 50 m</button>
+  <button id="color">Yellow</button>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
+  var S = 256;
   var map = L.map('map', { zoomControl: false, maxZoom: 21 }).setView([47.6205, -122.3493], 18);
 
   var palettes = [
@@ -53,29 +55,41 @@
     { name: 'Cyan',   c: [90, 220, 255] }
   ];
   var pi = 0;
+  var ranges = [30, 50, 80, 120];
+  var ri = 1;
+  var userPos = null;
+  var lastCompose = null;
 
-  // Normal daytime map
   var dayLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap'
   });
 
-  // Night map: OpenStreetMap tiles recolored on a canvas.
-  // Buildings glow, house numbers/labels light up, everything else goes dark.
-  function paint(tile, img) {
-    var S = 256;
-    var ctx = tile.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, S, S);
-    var d = ctx.getImageData(0, 0, S, S), p = d.data;
+  function newCanvas() {
+    var c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    return c;
+  }
+  function tinted(src, color) {
+    var c = newCanvas(), x = c.getContext('2d');
+    x.drawImage(src, 0, 0);
+    x.globalCompositeOperation = 'source-atop';
+    x.fillStyle = color;
+    x.fillRect(0, 0, S, S);
+    return c;
+  }
 
-    var bm = document.createElement('canvas'); bm.width = bm.height = S;
-    var tm = document.createElement('canvas'); tm.width = tm.height = S;
+  // Build two versions of a tile: a dim one (nothing glowing) and a glowing one.
+  function build(tile, img) {
+    var sc = newCanvas(), sx = sc.getContext('2d', { willReadFrequently: true });
+    sx.drawImage(img, 0, 0, S, S);
+    var d = sx.getImageData(0, 0, S, S), p = d.data;
+
+    var bm = newCanvas(), tm = newCanvas();
     var bc = bm.getContext('2d'), tc = tm.getContext('2d');
     var bd = bc.createImageData(S, S), b = bd.data;
     var td = tc.createImageData(S, S), t = td.data;
 
     var c = palettes[pi].c;
-    var lite = [Math.min(255, c[0] + 90), Math.min(255, c[1] + 90), Math.min(255, c[2] + 90)];
-
     for (var i = 0; i < p.length; i += 4) {
       var r = p[i], g = p[i + 1], bl = p[i + 2];
       var lum = 0.3 * r + 0.59 * g + 0.11 * bl;
@@ -86,44 +100,79 @@
         p[i] = 14; p[i + 1] = 16; p[i + 2] = 20;
       } else if (neutral && lum < 205) {
         var k = Math.min(1, (215 - lum) / 110);
-        t[i] = lite[0]; t[i + 1] = lite[1]; t[i + 2] = lite[2]; t[i + 3] = k * 255;
+        t[i] = 255; t[i + 1] = 255; t[i + 2] = 255; t[i + 3] = k * 255;
         p[i] = 14; p[i + 1] = 16; p[i + 2] = 20;
       } else {
         var v = (255 - lum) * 0.7;
         p[i] = v * 0.85 + 8; p[i + 1] = v * 0.9 + 10; p[i + 2] = v + 14;
       }
     }
-    ctx.putImageData(d, 0, 0);
+    sx.putImageData(d, 0, 0);
     bc.putImageData(bd, 0, 0);
     tc.putImageData(td, 0, 0);
 
-    // 1) glow around buildings
-    ctx.save();
-    ctx.shadowColor = 'rgb(' + c.join(',') + ')';
-    ctx.shadowBlur = 18;
-    ctx.drawImage(bm, 0, 0);
-    ctx.drawImage(bm, 0, 0);
-    ctx.restore();
+    // dim version: dark buildings, faint grey labels
+    var dim = newCanvas(), dx = dim.getContext('2d');
+    dx.drawImage(sc, 0, 0);
+    dx.drawImage(tinted(bm, 'rgb(38,34,28)'), 0, 0);
+    dx.globalAlpha = 0.55;
+    dx.drawImage(tinted(tm, 'rgb(150,150,158)'), 0, 0);
+    dx.globalAlpha = 1;
 
-    // 2) dark tinted building interior so the glow reads as an outline
-    bc.globalCompositeOperation = 'source-atop';
-    bc.fillStyle = 'rgb(' + Math.round(c[0] * 0.18) + ',' + Math.round(c[1] * 0.18) + ',' + Math.round(c[2] * 0.18) + ')';
-    bc.fillRect(0, 0, S, S);
-    ctx.drawImage(bm, 0, 0);
+    // glowing version
+    var br = newCanvas(), bx = br.getContext('2d');
+    bx.drawImage(sc, 0, 0);
+    bx.save();
+    bx.shadowColor = 'rgb(' + c.join(',') + ')';
+    bx.shadowBlur = 18;
+    bx.drawImage(bm, 0, 0);
+    bx.drawImage(bm, 0, 0);
+    bx.restore();
+    bx.drawImage(tinted(bm, 'rgb(' + Math.round(c[0] * 0.18) + ',' + Math.round(c[1] * 0.18) + ',' + Math.round(c[2] * 0.18) + ')'), 0, 0);
+    var lite = 'rgb(' + Math.min(255, c[0] + 90) + ',' + Math.min(255, c[1] + 90) + ',' + Math.min(255, c[2] + 90) + ')';
+    bx.drawImage(tinted(tm, lite), 0, 0);
 
-    // 3) bright house numbers and labels on top
-    ctx.drawImage(tm, 0, 0);
+    tile._dim = dim;
+    tile._bright = br;
+  }
+
+  // Show the dim tile, then reveal the glowing tile only near the user.
+  function compose(tile) {
+    if (!tile._dim) return;
+    var ctx = tile.getContext('2d');
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, S, S);
+    ctx.drawImage(tile._dim, 0, 0);
+    if (!userPos || !tile._c) return;
+    var c = tile._c;
+    var pt = map.project(userPos, c.z);
+    var cx = pt.x - c.x * S, cy = pt.y - c.y * S;
+    var mpp = 40075016.686 * Math.cos(userPos.lat * Math.PI / 180) / (S * Math.pow(2, c.z));
+    var R = ranges[ri] / mpp;
+    if (cx < -R || cx > S + R || cy < -R || cy > S + R) return;
+    var tmp = tile._tmp || (tile._tmp = newCanvas());
+    tmp.width = S; tmp.height = S;
+    var t = tmp.getContext('2d');
+    t.drawImage(tile._bright, 0, 0);
+    t.globalCompositeOperation = 'destination-in';
+    var g = t.createRadialGradient(cx, cy, R * 0.55, cx, cy, R);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    t.fillStyle = g;
+    t.fillRect(0, 0, S, S);
+    ctx.drawImage(tmp, 0, 0);
   }
 
   var NightLayer = L.GridLayer.extend({
     options: { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap' },
     createTile: function (c, done) {
-      var tile = document.createElement('canvas');
-      tile.width = 256; tile.height = 256;
+      var tile = newCanvas();
+      tile._c = { x: c.x, y: c.y, z: c.z };
       var img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = function () {
-        try { paint(tile, img); }
+        tile._img = img;
+        try { build(tile, img); compose(tile); }
         catch (e) {
           tile.getContext('2d').drawImage(img, 0, 0);
           tile.style.filter = 'invert(1) hue-rotate(180deg) brightness(.8)';
@@ -137,10 +186,27 @@
   });
   var nightLayer = new NightLayer();
 
+  function eachTile(fn) {
+    var tiles = nightLayer._tiles || {};
+    for (var k in tiles) { if (tiles[k].el && tiles[k].el._dim) fn(tiles[k].el); }
+  }
+  function composeAll() { eachTile(compose); }
+  function rebuildAll() { eachTile(function (el) { build(el, el._img); compose(el); }); }
+
   var glowOn = (function () { var h = new Date().getHours(); return h >= 19 || h < 6; })();
   var glowBtn = document.getElementById('glow');
   var colorBtn = document.getElementById('color');
+  var rangeBtn = document.getElementById('range');
   var statusEl = document.getElementById('status');
+
+  var ring = L.circle([0, 0], { radius: ranges[ri], color: '#ffd54a', weight: 1, dashArray: '4 6', fill: false, interactive: false });
+  function updateRing() {
+    var c = palettes[pi].c;
+    ring.setStyle({ color: 'rgb(' + c.join(',') + ')' });
+    ring.setRadius(ranges[ri]);
+    if (userPos) { ring.setLatLng(userPos); if (glowOn && !map.hasLayer(ring)) ring.addTo(map); }
+    if (!glowOn && map.hasLayer(ring)) map.removeLayer(ring);
+  }
 
   function applyMode() {
     if (glowOn) {
@@ -152,19 +218,26 @@
     }
     glowBtn.className = glowOn ? 'on' : '';
     glowBtn.textContent = glowOn ? 'Glow on' : 'Glow off';
+    updateRing();
   }
   glowBtn.onclick = function () { glowOn = !glowOn; applyMode(); };
   colorBtn.onclick = function () {
     pi = (pi + 1) % palettes.length;
-    colorBtn.textContent = 'Color: ' + palettes[pi].name;
-    if (map.hasLayer(nightLayer)) nightLayer.redraw();
+    colorBtn.textContent = palettes[pi].name;
+    updateRing();
+    rebuildAll();
+  };
+  rangeBtn.onclick = function () {
+    ri = (ri + 1) % ranges.length;
+    rangeBtn.textContent = 'Range ' + ranges[ri] + ' m';
+    updateRing();
+    composeAll();
   };
   applyMode();
 
   var userDot = L.circleMarker([0, 0], {
-    radius: 8, color: '#fff', weight: 3, fillColor: '#378ADD', fillOpacity: 1
+    radius: 8, color: '#fff', weight: 3, fillColor: '#378ADD', fillOpacity: 1, interactive: false
   });
-  var accuracy = L.circle([0, 0], { radius: 20, color: '#378ADD', weight: 1, fillOpacity: 0.12 });
   var centered = false, lastPos = null, located = false;
 
   function updateStatus() {
@@ -174,11 +247,16 @@
   map.on('zoomend', updateStatus);
 
   function onPos(p) {
-    lastPos = [p.coords.latitude, p.coords.longitude];
+    userPos = L.latLng(p.coords.latitude, p.coords.longitude);
+    lastPos = [userPos.lat, userPos.lng];
     located = true;
-    userDot.setLatLng(lastPos).addTo(map);
-    accuracy.setLatLng(lastPos).setRadius(p.coords.accuracy).addTo(map);
-    if (!centered) { centered = true; map.setView(lastPos, 18); }
+    userDot.setLatLng(userPos).addTo(map);
+    if (!centered) { centered = true; map.setView(userPos, 18); }
+    updateRing();
+    if (!lastCompose || map.distance(lastCompose, userPos) > 5) {
+      lastCompose = userPos;
+      composeAll();
+    }
     updateStatus();
   }
   function onErr() { statusEl.textContent = 'Allow location access in Safari settings'; }

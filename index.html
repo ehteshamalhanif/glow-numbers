@@ -8,18 +8,18 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0e1218">
 <title>Glow Numbers</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
   html, body { margin: 0; height: 100%; background: #0e1218; }
   #map { position: fixed; inset: 0; background: #0e1218; }
   .bar {
-    position: fixed; left: 0; right: 0; z-index: 1000;
+    position: fixed; left: 0; right: 0; z-index: 10;
     display: flex; gap: 8px; justify-content: space-between; align-items: center;
     padding: 10px 12px; pointer-events: none;
     top: env(safe-area-inset-top, 0px);
   }
   .bottom {
-    position: fixed; z-index: 1000; left: 12px; right: 12px;
+    position: fixed; z-index: 10; left: 12px; right: 12px;
     bottom: calc(env(safe-area-inset-bottom, 0px) + 34px);
     display: flex; gap: 8px; justify-content: space-between; pointer-events: none;
   }
@@ -30,245 +30,205 @@
     background: rgba(30,35,44,.92); color: #ffe9a8;
   }
   button.on { background: #ffb84d; color: #412402; }
+  .me {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #378ADD; border: 3px solid #fff;
+    box-shadow: 0 0 0 8px rgba(55,138,221,.25);
+  }
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div class="bar">
-  <div class="chip" id="status">Finding your location…</div>
-  <button id="glow">Glow</button>
+  <div class="chip" id="status">Loading map…</div>
+  <button id="glow" class="on">Glow on</button>
 </div>
 <div class="bottom">
   <button id="locate">Locate</button>
-  <button id="range">Range 50 m</button>
+  <button id="range">Range 30 m</button>
   <button id="color">Yellow</button>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.min.js"></script>
 <script>
-  var S = 256;
-  var map = L.map('map', { zoomControl: false, maxZoom: 21 }).setView([47.6205, -122.3493], 18);
-
   var palettes = [
     { name: 'Yellow', c: [255, 213, 74] },
     { name: 'Green',  c: [80, 255, 130] },
     { name: 'Cyan',   c: [90, 220, 255] }
   ];
   var pi = 0;
-  var ranges = [30, 50, 80, 120];
+  var ranges = [20, 30, 50, 80];
   var ri = 1;
-  var userPos = null;
-  var lastCompose = null;
+  var glowOn = true;
+  var userPos = null, centered = false, map = null;
+  var NONE = ['==', 1, 2];
+  var GLOW_IDS = ['hn-badge', 'hn-soft', 'hn-glow'];
 
-  var dayLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap'
-  });
-
-  function newCanvas() {
-    var c = document.createElement('canvas');
-    c.width = S; c.height = S;
-    return c;
-  }
-  function tinted(src, color) {
-    var c = newCanvas(), x = c.getContext('2d');
-    x.drawImage(src, 0, 0);
-    x.globalCompositeOperation = 'source-atop';
-    x.fillStyle = color;
-    x.fillRect(0, 0, S, S);
-    return c;
-  }
-
-  // Build two versions of a tile: a dim one (nothing glowing) and a glowing one.
-  function build(tile, img) {
-    var sc = newCanvas(), sx = sc.getContext('2d', { willReadFrequently: true });
-    sx.drawImage(img, 0, 0, S, S);
-    var d = sx.getImageData(0, 0, S, S), p = d.data;
-
-    var bm = newCanvas(), tm = newCanvas();
-    var bc = bm.getContext('2d'), tc = tm.getContext('2d');
-    var bd = bc.createImageData(S, S), b = bd.data;
-    var td = tc.createImageData(S, S), t = td.data;
-
-    var c = palettes[pi].c;
-    for (var i = 0; i < p.length; i += 4) {
-      var r = p[i], g = p[i + 1], bl = p[i + 2];
-      var lum = 0.3 * r + 0.59 * g + 0.11 * bl;
-      var isBuilding = Math.abs(r - 217) < 12 && Math.abs(g - 208) < 12 && Math.abs(bl - 201) < 12;
-      var neutral = Math.abs(r - g) < 16 && Math.abs(g - bl) < 16;
-      if (isBuilding) {
-        b[i] = c[0]; b[i + 1] = c[1]; b[i + 2] = c[2]; b[i + 3] = 255;
-        p[i] = 14; p[i + 1] = 16; p[i + 2] = 20;
-      } else if (neutral && lum < 205) {
-        var k = Math.min(1, (215 - lum) / 110);
-        t[i] = 255; t[i + 1] = 255; t[i + 2] = 255; t[i + 3] = k * 255;
-        p[i] = 14; p[i + 1] = 16; p[i + 2] = 20;
-      } else {
-        var v = (255 - lum) * 0.7;
-        p[i] = v * 0.85 + 8; p[i + 1] = v * 0.9 + 10; p[i + 2] = v + 14;
-      }
-    }
-    sx.putImageData(d, 0, 0);
-    bc.putImageData(bd, 0, 0);
-    tc.putImageData(td, 0, 0);
-
-    // dim version: dark buildings, faint grey labels
-    var dim = newCanvas(), dx = dim.getContext('2d');
-    dx.drawImage(sc, 0, 0);
-    dx.drawImage(tinted(bm, 'rgb(38,34,28)'), 0, 0);
-    dx.globalAlpha = 0.55;
-    dx.drawImage(tinted(tm, 'rgb(150,150,158)'), 0, 0);
-    dx.globalAlpha = 1;
-
-    // glowing version
-    var br = newCanvas(), bx = br.getContext('2d');
-    bx.drawImage(sc, 0, 0);
-    bx.save();
-    bx.shadowColor = 'rgb(' + c.join(',') + ')';
-    bx.shadowBlur = 18;
-    bx.drawImage(bm, 0, 0);
-    bx.drawImage(bm, 0, 0);
-    bx.restore();
-    bx.drawImage(tinted(bm, 'rgb(' + Math.round(c[0] * 0.18) + ',' + Math.round(c[1] * 0.18) + ',' + Math.round(c[2] * 0.18) + ')'), 0, 0);
-    var lite = 'rgb(' + Math.min(255, c[0] + 90) + ',' + Math.min(255, c[1] + 90) + ',' + Math.min(255, c[2] + 90) + ')';
-    bx.drawImage(tinted(tm, lite), 0, 0);
-
-    tile._dim = dim;
-    tile._bright = br;
-  }
-
-  // Show the dim tile, then reveal the glowing tile only near the user.
-  function compose(tile) {
-    if (!tile._dim) return;
-    var ctx = tile.getContext('2d');
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, S, S);
-    ctx.drawImage(tile._dim, 0, 0);
-    if (!userPos || !tile._c) return;
-    var c = tile._c;
-    var pt = map.project(userPos, c.z);
-    var cx = pt.x - c.x * S, cy = pt.y - c.y * S;
-    var mpp = 40075016.686 * Math.cos(userPos.lat * Math.PI / 180) / (S * Math.pow(2, c.z));
-    var R = ranges[ri] / mpp;
-    if (cx < -R || cx > S + R || cy < -R || cy > S + R) return;
-    var tmp = tile._tmp || (tile._tmp = newCanvas());
-    tmp.width = S; tmp.height = S;
-    var t = tmp.getContext('2d');
-    t.drawImage(tile._bright, 0, 0);
-    t.globalCompositeOperation = 'destination-in';
-    var g = t.createRadialGradient(cx, cy, R * 0.55, cx, cy, R);
-    g.addColorStop(0, 'rgba(0,0,0,1)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    t.fillStyle = g;
-    t.fillRect(0, 0, S, S);
-    ctx.drawImage(tmp, 0, 0);
-  }
-
-  var NightLayer = L.GridLayer.extend({
-    options: { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap' },
-    createTile: function (c, done) {
-      var tile = newCanvas();
-      tile._c = { x: c.x, y: c.y, z: c.z };
-      var img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = function () {
-        tile._img = img;
-        try { build(tile, img); compose(tile); }
-        catch (e) {
-          tile.getContext('2d').drawImage(img, 0, 0);
-          tile.style.filter = 'invert(1) hue-rotate(180deg) brightness(.8)';
-        }
-        done(null, tile);
-      };
-      img.onerror = function () { done(null, tile); };
-      img.src = 'https://tile.openstreetmap.org/' + c.z + '/' + c.x + '/' + c.y + '.png';
-      return tile;
-    }
-  });
-  var nightLayer = new NightLayer();
-
-  function eachTile(fn) {
-    var tiles = nightLayer._tiles || {};
-    for (var k in tiles) { if (tiles[k].el && tiles[k].el._dim) fn(tiles[k].el); }
-  }
-  function composeAll() { eachTile(compose); }
-  function rebuildAll() { eachTile(function (el) { build(el, el._img); compose(el); }); }
-
-  var glowOn = (function () { var h = new Date().getHours(); return h >= 19 || h < 6; })();
-  var glowBtn = document.getElementById('glow');
-  var colorBtn = document.getElementById('color');
-  var rangeBtn = document.getElementById('range');
   var statusEl = document.getElementById('status');
+  var glowBtn = document.getElementById('glow');
+  var rangeBtn = document.getElementById('range');
+  var colorBtn = document.getElementById('color');
 
-  var ring = L.circle([0, 0], { radius: ranges[ri], color: '#ffd54a', weight: 1, dashArray: '4 6', fill: false, interactive: false });
-  function updateRing() {
-    var c = palettes[pi].c;
-    ring.setStyle({ color: 'rgb(' + c.join(',') + ')' });
-    ring.setRadius(ranges[ri]);
-    if (userPos) { ring.setLatLng(userPos); if (glowOn && !map.hasLayer(ring)) ring.addTo(map); }
-    if (!glowOn && map.hasLayer(ring)) map.removeLayer(ring);
+  function rgb(c, add) { add = add || 0; return 'rgb(' + Math.min(255, c[0] + add) + ',' + Math.min(255, c[1] + add) + ',' + Math.min(255, c[2] + add) + ')'; }
+
+  function circlePoly(lat, lng, r) {
+    var pts = [];
+    for (var i = 0; i <= 64; i++) {
+      var a = i / 64 * 2 * Math.PI;
+      pts.push([lng + (r * Math.cos(a)) / (111320 * Math.cos(lat * Math.PI / 180)), lat + (r * Math.sin(a)) / 110540]);
+    }
+    return { type: 'Polygon', coordinates: [pts] };
   }
 
-  function applyMode() {
-    if (glowOn) {
-      if (map.hasLayer(dayLayer)) map.removeLayer(dayLayer);
-      if (!map.hasLayer(nightLayer)) nightLayer.addTo(map);
+  function updateGlow() {
+    if (!map || !map.getLayer('hn-glow')) return;
+    var ring = { type: 'FeatureCollection', features: [] };
+    if (glowOn && userPos) {
+      var poly = circlePoly(userPos.lat, userPos.lng, ranges[ri]);
+      var inside = ['within', poly];
+      GLOW_IDS.forEach(function (id) { map.setFilter(id, inside); });
+      map.setFilter('hn-dim', ['!', inside]);
+      ring.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: poly.coordinates[0] } });
     } else {
-      if (map.hasLayer(nightLayer)) map.removeLayer(nightLayer);
-      if (!map.hasLayer(dayLayer)) dayLayer.addTo(map);
+      GLOW_IDS.forEach(function (id) { map.setFilter(id, NONE); });
+      map.setFilter('hn-dim', null);
     }
+    map.getSource('ring').setData(ring);
+  }
+
+  function updateColors() {
+    if (!map || !map.getLayer('hn-glow')) return;
+    var c = palettes[pi].c;
+    map.setPaintProperty('hn-badge', 'circle-color', rgb(c));
+    map.setPaintProperty('hn-badge', 'circle-stroke-color', rgb(c));
+    map.setPaintProperty('hn-soft', 'text-color', rgb(c));
+    map.setPaintProperty('hn-soft', 'text-halo-color', rgb(c));
+    map.setPaintProperty('hn-glow', 'text-color', rgb(c, 100));
+    map.setPaintProperty('hn-glow', 'text-halo-color', rgb(c));
+    map.setPaintProperty('ring', 'line-color', rgb(c));
+  }
+
+  function setGlowVisibility() {
+    var v = glowOn ? 'visible' : 'none';
+    GLOW_IDS.concat(['ring']).forEach(function (id) { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v); });
+  }
+
+  function updateStatus() {
+    if (!map || !userPos) return;
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location';
+  }
+
+  glowBtn.onclick = function () {
+    glowOn = !glowOn;
     glowBtn.className = glowOn ? 'on' : '';
     glowBtn.textContent = glowOn ? 'Glow on' : 'Glow off';
-    updateRing();
-  }
-  glowBtn.onclick = function () { glowOn = !glowOn; applyMode(); };
-  colorBtn.onclick = function () {
-    pi = (pi + 1) % palettes.length;
-    colorBtn.textContent = palettes[pi].name;
-    updateRing();
-    rebuildAll();
+    if (map) { setGlowVisibility(); updateGlow(); }
   };
   rangeBtn.onclick = function () {
     ri = (ri + 1) % ranges.length;
     rangeBtn.textContent = 'Range ' + ranges[ri] + ' m';
-    updateRing();
-    composeAll();
+    updateGlow();
   };
-  applyMode();
+  colorBtn.onclick = function () {
+    pi = (pi + 1) % palettes.length;
+    colorBtn.textContent = palettes[pi].name;
+    updateColors();
+  };
+  document.getElementById('locate').onclick = function () {
+    if (map && userPos) map.easeTo({ center: [userPos.lng, userPos.lat], zoom: Math.max(map.getZoom(), 19) });
+  };
 
-  var userDot = L.circleMarker([0, 0], {
-    radius: 8, color: '#fff', weight: 3, fillColor: '#378ADD', fillOpacity: 1, interactive: false
-  });
-  var centered = false, lastPos = null, located = false;
-
-  function updateStatus() {
-    if (!located) return;
-    statusEl.textContent = map.getZoom() < 18 ? 'Zoom in to see house numbers' : 'Live location';
+  function fontsFrom(style) {
+    var regular = null, bold = null;
+    (style.layers || []).forEach(function (l) {
+      var f = l.layout && l.layout['text-font'];
+      if (Array.isArray(f)) f.forEach(function (n) {
+        if (typeof n !== 'string') return;
+        if (!regular && /Regular/i.test(n)) regular = n;
+        if (!bold && /Bold/i.test(n)) bold = n;
+      });
+    });
+    regular = regular || 'Noto Sans Regular';
+    return { regular: [regular], bold: [bold || regular] };
   }
-  map.on('zoomend', updateStatus);
+
+  function start(style) {
+    var src = Object.keys(style.sources).filter(function (k) { return style.sources[k].type === 'vector'; })[0];
+    var F = fontsFrom(style);
+    var c = palettes[pi].c;
+    var zSize = function (a, b) { return ['interpolate', ['linear'], ['zoom'], 17, a, 20, b]; };
+
+    style.layers = [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#0e1218' } },
+      { id: 'water', type: 'fill', source: src, 'source-layer': 'water', paint: { 'fill-color': '#122030' } },
+      { id: 'park', type: 'fill', source: src, 'source-layer': 'park', paint: { 'fill-color': '#101a17' } },
+      { id: 'roads', type: 'line', source: src, 'source-layer': 'transportation',
+        filter: ['!', ['in', ['get', 'class'], ['literal', ['rail', 'transit', 'ferry', 'aerialway']]]],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#262c35', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12, 0.5, 20, 14] } },
+      { id: 'bld', type: 'fill', source: src, 'source-layer': 'building', minzoom: 13,
+        paint: { 'fill-color': '#1b1f27', 'fill-outline-color': '#2d333d' } },
+      { id: 'streets', type: 'symbol', source: src, 'source-layer': 'transportation_name', minzoom: 14,
+        layout: { 'symbol-placement': 'line', 'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']], 'text-font': F.regular, 'text-size': 12 },
+        paint: { 'text-color': '#7a8290', 'text-halo-color': '#0e1218', 'text-halo-width': 1.5 } },
+      { id: 'hn-dim', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16,
+        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.regular, 'text-size': zSize(11, 15) },
+        paint: { 'text-color': '#8a8f98', 'text-opacity': 0.7 } },
+      { id: 'hn-badge', type: 'circle', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
+        paint: { 'circle-radius': zSize(12, 26), 'circle-color': rgb(c), 'circle-opacity': 0.22, 'circle-blur': 0.6,
+                 'circle-stroke-color': rgb(c), 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.55 } },
+      { id: 'hn-soft', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
+        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(15, 25), 'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': rgb(c), 'text-halo-color': rgb(c), 'text-halo-width': 6, 'text-halo-blur': 6, 'text-opacity': 0.5 } },
+      { id: 'hn-glow', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
+        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(15, 25), 'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': rgb(c, 100), 'text-halo-color': rgb(c), 'text-halo-width': 1.5, 'text-halo-blur': 1.5 } },
+      { id: 'ring', type: 'line', source: 'ring',
+        paint: { 'line-color': rgb(c), 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [2, 3] } }
+    ];
+    style.sources.ring = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+    delete style.sprite;
+
+    map = new maplibregl.Map({
+      container: 'map', style: style, center: [-122.3493, 47.6205], zoom: 18, maxZoom: 21,
+      dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: { compact: true }
+    });
+    map.touchZoomRotate.disableRotation();
+    map.on('load', function () {
+      statusEl.textContent = userPos ? 'Live location' : 'Finding your location…';
+      updateGlow();
+    });
+    map.on('zoomend', updateStatus);
+    map.on('error', function () { if (!map.loaded()) statusEl.textContent = 'Map is loading slowly…'; });
+
+    var el = document.createElement('div'); el.className = 'me';
+    window.meMarker = new maplibregl.Marker({ element: el });
+    if (userPos) {
+      window.meMarker.setLngLat([userPos.lng, userPos.lat]).addTo(map);
+      if (!centered) { centered = true; map.jumpTo({ center: [userPos.lng, userPos.lat], zoom: 19 }); }
+    }
+  }
+
+  fetch('https://tiles.openfreemap.org/styles/liberty')
+    .then(function (r) { return r.json(); })
+    .then(start)
+    .catch(function () { statusEl.textContent = 'Could not load the map. Check your connection.'; });
 
   function onPos(p) {
-    userPos = L.latLng(p.coords.latitude, p.coords.longitude);
-    lastPos = [userPos.lat, userPos.lng];
-    located = true;
-    userDot.setLatLng(userPos).addTo(map);
-    if (!centered) { centered = true; map.setView(userPos, 18); }
-    updateRing();
-    if (!lastCompose || map.distance(lastCompose, userPos) > 5) {
-      lastCompose = userPos;
-      composeAll();
-    }
+    userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+    if (!map) return;
+    if (window.meMarker) window.meMarker.setLngLat([userPos.lng, userPos.lat]).addTo(map);
+    if (!centered) { centered = true; map.jumpTo({ center: [userPos.lng, userPos.lat], zoom: 19 }); }
+    updateGlow();
     updateStatus();
   }
   function onErr() { statusEl.textContent = 'Allow location access in Safari settings'; }
 
   if (navigator.geolocation) {
-    navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 5000 });
+    navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 3000 });
   } else {
     statusEl.textContent = 'Location not supported';
   }
-  document.getElementById('locate').onclick = function () {
-    if (lastPos) map.setView(lastPos, Math.max(map.getZoom(), 18));
-  };
 </script>
 </body>
 </html>

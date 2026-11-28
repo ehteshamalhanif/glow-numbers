@@ -46,12 +46,14 @@
 <div class="bottom">
   <button id="locate">Locate</button>
   <button id="range">Range 30 m</button>
-  <button id="color">Yellow</button>
+  <button id="color">Mixed</button>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.min.js"></script>
 <script>
+  var MIX = [[255, 213, 74], [80, 255, 130], [90, 220, 255], [255, 130, 190], [255, 155, 70], [175, 145, 255]];
   var palettes = [
+    { name: 'Mixed',  c: [255, 213, 74], mixed: true },
     { name: 'Yellow', c: [255, 213, 74] },
     { name: 'Green',  c: [80, 255, 130] },
     { name: 'Cyan',   c: [90, 220, 255] }
@@ -107,14 +109,18 @@
     return false;
   }
 
-  function geomTouches(g, R) {
-    if (!g) return false;
-    if (g.type === 'Polygon') return ringTouches(g.coordinates[0], R);
-    if (g.type === 'MultiPolygon') return g.coordinates.some(function (poly) { return ringTouches(poly[0], R); });
-    return false;
+  function colorProps(ring) {
+    var base;
+    if (palettes[pi].mixed) {
+      var h = (Math.round(ring[0][0] * 1e5) * 31 + Math.round(ring[0][1] * 1e5)) >>> 0;
+      base = MIX[h % MIX.length];
+    } else {
+      base = palettes[pi].c;
+    }
+    return { color: rgb(base), edge: rgb(base, 70) };
   }
 
-  // Fill every building that touches the circle around the user.
+  // Fill only the buildings that touch the circle around the user.
   function updateHighlight() {
     if (!map || !srcName || !map.getSource('hl')) return;
     var fc = { type: 'FeatureCollection', features: [] };
@@ -123,7 +129,14 @@
         var feats = map.querySourceFeatures(srcName, { sourceLayer: 'building' });
         var R = ranges[ri];
         feats.forEach(function (f) {
-          if (geomTouches(f.geometry, R)) fc.features.push({ type: 'Feature', properties: {}, geometry: f.geometry });
+          var g = f.geometry;
+          if (!g) return;
+          var polys = g.type === 'Polygon' ? [g.coordinates] : (g.type === 'MultiPolygon' ? g.coordinates : []);
+          polys.forEach(function (poly) {
+            if (poly[0] && ringTouches(poly[0], R)) {
+              fc.features.push({ type: 'Feature', properties: colorProps(poly[0]), geometry: { type: 'Polygon', coordinates: poly } });
+            }
+          });
         });
       } catch (e) {}
     }
@@ -147,12 +160,8 @@
 
   function updateColors() {
     if (!map || !map.getLayer('hn-glow')) return;
-    var c = palettes[pi].c;
-    map.setPaintProperty('hl-glow', 'line-color', rgb(c));
-    map.setPaintProperty('hl-fill', 'fill-color', rgb(c));
-    map.setPaintProperty('hl-edge', 'line-color', rgb(c, 70));
-    map.setPaintProperty('hn-glow', 'text-halo-color', rgb(c));
-    map.setPaintProperty('ring', 'line-color', rgb(c));
+    map.setPaintProperty('ring', 'line-color', rgb(palettes[pi].c));
+    updateHighlight();
   }
 
   function setGlowVisibility() {
@@ -164,7 +173,7 @@
 
   function updateStatus() {
     if (!map || !userPos || errMsg) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v10';
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v11';
   }
 
   glowBtn.onclick = function () {
@@ -219,15 +228,15 @@
         paint: { 'fill-color': '#1b1f27', 'fill-outline-color': '#2d333d' } },
       { id: 'hl-glow', type: 'line', source: 'hl',
         layout: { 'line-join': 'round' },
-        paint: { 'line-color': rgb(c), 'line-width': 10, 'line-blur': 9, 'line-opacity': 0.75 } },
+        paint: { 'line-color': ['get', 'color'], 'line-width': 10, 'line-blur': 9, 'line-opacity': 0.75 } },
       { id: 'hl-fill', type: 'fill', source: 'hl',
-        paint: { 'fill-color': rgb(c), 'fill-opacity': 0.92 } },
+        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.92 } },
       { id: 'hl-edge', type: 'line', source: 'hl',
         layout: { 'line-join': 'round' },
-        paint: { 'line-color': rgb(c, 70), 'line-width': 1.5 } },
+        paint: { 'line-color': ['get', 'edge'], 'line-width': 1.5 } },
       { id: 'hn-glow', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
         layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(16, 30), 'text-allow-overlap': true, 'text-ignore-placement': true },
-        paint: { 'text-color': '#0a0f18', 'text-halo-color': rgb(c), 'text-halo-width': 3 } },
+        paint: { 'text-color': '#0a0f18', 'text-halo-color': '#ffffff', 'text-halo-width': 2.5 } },
       { id: 'ring', type: 'line', source: 'ring',
         paint: { 'line-color': rgb(c), 'line-width': 1.2, 'line-opacity': 0.6, 'line-dasharray': [2, 3] } }
     ];
@@ -242,7 +251,7 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
-      statusEl.textContent = userPos ? 'Live location · v10' : 'Finding your location…';
+      statusEl.textContent = userPos ? 'Live location · v11' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);

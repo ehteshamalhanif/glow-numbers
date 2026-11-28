@@ -60,8 +60,8 @@
   var ranges = [20, 30, 50, 80];
   var ri = 1;
   var glowOn = true;
-  var userPos = null, centered = false, map = null;
-  var NONE = ['==', 1, 2];
+  var userPos = null, centered = false, map = null, errMsg = '';
+  var NONE = ['==', ['get', 'housenumber'], '__none__'];
   var GLOW_IDS = ['hn-badge', 'hn-soft', 'hn-glow'];
 
   var statusEl = document.getElementById('status');
@@ -112,8 +112,8 @@
   }
 
   function updateStatus() {
-    if (!map || !userPos) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v8';
+    if (!map || !userPos || errMsg) return;
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v9';
   }
 
   glowBtn.onclick = function () {
@@ -187,11 +187,14 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
-      statusEl.textContent = userPos ? 'Live location · v8' : 'Finding your location…';
+      statusEl.textContent = userPos ? 'Live location · v9' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);
-    map.on('error', function () { if (!map.loaded()) statusEl.textContent = 'Map is loading slowly…'; });
+    map.on('error', function (e) {
+      var er = e && e.error;
+      if (er && !er.status) { errMsg = 'Map error: ' + String(er.message || er).slice(0, 70); statusEl.textContent = errMsg; }
+    });
 
     var el = document.createElement('div'); el.className = 'me';
     window.meMarker = new maplibregl.Marker({ element: el });

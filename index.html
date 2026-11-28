@@ -94,11 +94,11 @@
     }).addTo(houseLayer);
   }
 
-  var servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  var servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
   function overpass(q, i) {
     i = i || 0;
     var ctl = new AbortController();
-    var t = setTimeout(function () { ctl.abort(); }, 12000);
+    var t = setTimeout(function () { ctl.abort(); }, 10000);
     return fetch(servers[i], {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -117,7 +117,7 @@
     var q = '[out:json][timeout:15];(' +
       'node["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
       'way["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
-      ');out center;';
+      ');out center tags;';
     statusEl.textContent = 'Loading house numbers…';
     overpass(q)
     .then(function (d) {
@@ -130,7 +130,7 @@
       });
       statusEl.textContent = n + ' house numbers nearby';
     })
-    .catch(function () { statusEl.textContent = 'Could not load house numbers'; });
+    .catch(function () { statusEl.textContent = 'House data busy. Tap here to retry'; });
   }
 
   function onPos(p) {
@@ -152,6 +152,7 @@
     statusEl.textContent = 'Location not supported';
   }
 
+  statusEl.onclick = function () { if (lastPos) loadHouses(lastPos[0], lastPos[1]); };
   document.getElementById('locate').onclick = function () {
     if (lastPos) map.setView(lastPos, 18);
   };

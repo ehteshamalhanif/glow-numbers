@@ -87,11 +87,9 @@
       var poly = circlePoly(userPos.lat, userPos.lng, ranges[ri]);
       var inside = ['within', poly];
       GLOW_IDS.forEach(function (id) { map.setFilter(id, inside); });
-      map.setFilter('hn-dim', ['!', inside]);
       ring.features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: poly.coordinates[0] } });
     } else {
       GLOW_IDS.forEach(function (id) { map.setFilter(id, NONE); });
-      map.setFilter('hn-dim', null);
     }
     map.getSource('ring').setData(ring);
   }
@@ -115,7 +113,7 @@
 
   function updateStatus() {
     if (!map || !userPos) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location';
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v8';
   }
 
   glowBtn.onclick = function () {
@@ -168,18 +166,12 @@
         paint: { 'line-color': '#262c35', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 12, 0.5, 20, 14] } },
       { id: 'bld', type: 'fill', source: src, 'source-layer': 'building', minzoom: 13,
         paint: { 'fill-color': '#1b1f27', 'fill-outline-color': '#2d333d' } },
-      { id: 'streets', type: 'symbol', source: src, 'source-layer': 'transportation_name', minzoom: 14,
-        layout: { 'symbol-placement': 'line', 'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']], 'text-font': F.regular, 'text-size': 12 },
-        paint: { 'text-color': '#7a8290', 'text-halo-color': '#0e1218', 'text-halo-width': 1.5 } },
-      { id: 'hn-dim', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16,
-        layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.regular, 'text-size': zSize(11, 15) },
-        paint: { 'text-color': '#8a8f98', 'text-opacity': 0.7 } },
       { id: 'hn-badge', type: 'circle', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
         paint: { 'circle-radius': zSize(12, 26), 'circle-color': rgb(c), 'circle-opacity': 0.22, 'circle-blur': 0.6,
                  'circle-stroke-color': rgb(c), 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.55 } },
       { id: 'hn-soft', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
         layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(15, 25), 'text-allow-overlap': true, 'text-ignore-placement': true },
-        paint: { 'text-color': rgb(c), 'text-halo-color': rgb(c), 'text-halo-width': 6, 'text-halo-blur': 6, 'text-opacity': 0.5 } },
+        paint: { 'text-color': rgb(c), 'text-halo-color': rgb(c), 'text-halo-width': 5, 'text-halo-blur': 5, 'text-opacity': 0.35 } },
       { id: 'hn-glow', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
         layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(15, 25), 'text-allow-overlap': true, 'text-ignore-placement': true },
         paint: { 'text-color': rgb(c, 100), 'text-halo-color': rgb(c), 'text-halo-width': 1.5, 'text-halo-blur': 1.5 } },
@@ -195,7 +187,7 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
-      statusEl.textContent = userPos ? 'Live location' : 'Finding your location…';
+      statusEl.textContent = userPos ? 'Live location · v8' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);

@@ -6,36 +6,30 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Glow Numbers">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#141820">
+<meta name="theme-color" content="#0e1218">
 <title>Glow Numbers</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-  html, body { margin: 0; height: 100%; background: #141820; }
-  #map { position: fixed; inset: 0; background: #141820; }
+  html, body { margin: 0; height: 100%; background: #0e1218; }
+  #map { position: fixed; inset: 0; background: #0e1218; }
   .bar {
     position: fixed; left: 0; right: 0; z-index: 1000;
     display: flex; gap: 8px; justify-content: space-between; align-items: center;
     padding: 10px 12px; pointer-events: none;
     top: env(safe-area-inset-top, 0px);
   }
-  .bar > * { pointer-events: auto; }
+  .bottom {
+    position: fixed; z-index: 1000; left: 12px; right: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 34px);
+    display: flex; justify-content: space-between; pointer-events: none;
+  }
+  .bar > *, .bottom > * { pointer-events: auto; }
   .chip, button {
     font: 500 14px -apple-system, system-ui, sans-serif;
     border: 0; border-radius: 999px; padding: 9px 14px;
     background: rgba(30,35,44,.92); color: #ffe9a8;
   }
   button.on { background: #ffb84d; color: #412402; }
-  .bottom {
-    position: fixed; z-index: 1000; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
-  }
-  .hn { position: relative; }
-  .hn span {
-    position: absolute; transform: translate(-50%, -50%);
-    color: #fff3c4; font: 800 18px -apple-system, system-ui, sans-serif; white-space: nowrap;
-    text-shadow: 0 0 3px #ffd54a, 0 0 8px #ffa726, 0 0 16px #ff9800;
-  }
-  .leaflet-container.day .hn span { color: #7a4b00; text-shadow: none; }
-  .leaflet-container.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.8) contrast(.9) saturate(.6); }
 </style>
 </head>
 <body>
@@ -44,105 +38,148 @@
   <div class="chip" id="status">Finding your location…</div>
   <button id="glow">Glow</button>
 </div>
-<div class="bottom"><button id="locate">Locate me</button></div>
+<div class="bottom">
+  <button id="locate">Locate me</button>
+  <button id="color">Color: Yellow</button>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-  var map = L.map('map', { zoomControl: false }).setView([49.2827, -123.1207], 18);
+  var map = L.map('map', { zoomControl: false, maxZoom: 21 }).setView([47.6205, -122.3493], 18);
 
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '&copy; OpenStreetMap'
-  }).addTo(map);
+  var palettes = [
+    { name: 'Yellow', c: [255, 213, 74] },
+    { name: 'Green',  c: [80, 255, 130] },
+    { name: 'Cyan',   c: [90, 220, 255] }
+  ];
+  var pi = 0;
 
-  var houseLayer = L.layerGroup();
-  var seen = {};
+  // Normal daytime map
+  var dayLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap'
+  });
+
+  // Night map: OpenStreetMap tiles recolored on a canvas.
+  // Buildings glow, house numbers/labels light up, everything else goes dark.
+  function paint(tile, img) {
+    var S = 256;
+    var ctx = tile.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, S, S);
+    var d = ctx.getImageData(0, 0, S, S), p = d.data;
+
+    var bm = document.createElement('canvas'); bm.width = bm.height = S;
+    var tm = document.createElement('canvas'); tm.width = tm.height = S;
+    var bc = bm.getContext('2d'), tc = tm.getContext('2d');
+    var bd = bc.createImageData(S, S), b = bd.data;
+    var td = tc.createImageData(S, S), t = td.data;
+
+    var c = palettes[pi].c;
+    var lite = [Math.min(255, c[0] + 90), Math.min(255, c[1] + 90), Math.min(255, c[2] + 90)];
+
+    for (var i = 0; i < p.length; i += 4) {
+      var r = p[i], g = p[i + 1], bl = p[i + 2];
+      var lum = 0.3 * r + 0.59 * g + 0.11 * bl;
+      var isBuilding = Math.abs(r - 217) < 12 && Math.abs(g - 208) < 12 && Math.abs(bl - 201) < 12;
+      var neutral = Math.abs(r - g) < 16 && Math.abs(g - bl) < 16;
+      if (isBuilding) {
+        b[i] = c[0]; b[i + 1] = c[1]; b[i + 2] = c[2]; b[i + 3] = 255;
+        p[i] = 14; p[i + 1] = 16; p[i + 2] = 20;
+      } else if (neutral && lum < 205) {
+        var k = Math.min(1, (215 - lum) / 110);
+        t[i] = lite[0]; t[i + 1] = lite[1]; t[i + 2] = lite[2]; t[i + 3] = k * 255;
+        p[i] = 14; p[i + 1] = 16; p[i + 2] = 20;
+      } else {
+        var v = (255 - lum) * 0.7;
+        p[i] = v * 0.85 + 8; p[i + 1] = v * 0.9 + 10; p[i + 2] = v + 14;
+      }
+    }
+    ctx.putImageData(d, 0, 0);
+    bc.putImageData(bd, 0, 0);
+    tc.putImageData(td, 0, 0);
+
+    // 1) glow around buildings
+    ctx.save();
+    ctx.shadowColor = 'rgb(' + c.join(',') + ')';
+    ctx.shadowBlur = 18;
+    ctx.drawImage(bm, 0, 0);
+    ctx.drawImage(bm, 0, 0);
+    ctx.restore();
+
+    // 2) dark tinted building interior so the glow reads as an outline
+    bc.globalCompositeOperation = 'source-atop';
+    bc.fillStyle = 'rgb(' + Math.round(c[0] * 0.18) + ',' + Math.round(c[1] * 0.18) + ',' + Math.round(c[2] * 0.18) + ')';
+    bc.fillRect(0, 0, S, S);
+    ctx.drawImage(bm, 0, 0);
+
+    // 3) bright house numbers and labels on top
+    ctx.drawImage(tm, 0, 0);
+  }
+
+  var NightLayer = L.GridLayer.extend({
+    options: { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap' },
+    createTile: function (c, done) {
+      var tile = document.createElement('canvas');
+      tile.width = 256; tile.height = 256;
+      var img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = function () {
+        try { paint(tile, img); }
+        catch (e) {
+          tile.getContext('2d').drawImage(img, 0, 0);
+          tile.style.filter = 'invert(1) hue-rotate(180deg) brightness(.8)';
+        }
+        done(null, tile);
+      };
+      img.onerror = function () { done(null, tile); };
+      img.src = 'https://tile.openstreetmap.org/' + c.z + '/' + c.x + '/' + c.y + '.png';
+      return tile;
+    }
+  });
+  var nightLayer = new NightLayer();
+
   var glowOn = (function () { var h = new Date().getHours(); return h >= 19 || h < 6; })();
-
-  var statusEl = document.getElementById('status');
   var glowBtn = document.getElementById('glow');
+  var colorBtn = document.getElementById('color');
+  var statusEl = document.getElementById('status');
 
   function applyMode() {
-    houseLayer.addTo(map);
-    map.getContainer().classList.toggle('night', glowOn);
-    map.getContainer().classList.toggle('day', !glowOn);
+    if (glowOn) {
+      if (map.hasLayer(dayLayer)) map.removeLayer(dayLayer);
+      if (!map.hasLayer(nightLayer)) nightLayer.addTo(map);
+    } else {
+      if (map.hasLayer(nightLayer)) map.removeLayer(nightLayer);
+      if (!map.hasLayer(dayLayer)) dayLayer.addTo(map);
+    }
     glowBtn.className = glowOn ? 'on' : '';
     glowBtn.textContent = glowOn ? 'Glow on' : 'Glow off';
   }
   glowBtn.onclick = function () { glowOn = !glowOn; applyMode(); };
+  colorBtn.onclick = function () {
+    pi = (pi + 1) % palettes.length;
+    colorBtn.textContent = 'Color: ' + palettes[pi].name;
+    if (map.hasLayer(nightLayer)) nightLayer.redraw();
+  };
   applyMode();
 
   var userDot = L.circleMarker([0, 0], {
     radius: 8, color: '#fff', weight: 3, fillColor: '#378ADD', fillOpacity: 1
   });
   var accuracy = L.circle([0, 0], { radius: 20, color: '#378ADD', weight: 1, fillOpacity: 0.12 });
+  var centered = false, lastPos = null, located = false;
 
-  var lastFetch = null;
-  var centered = false;
-  var lastPos = null;
-
-  function addHouse(id, lat, lon, number) {
-    if (seen[id]) return;
-    seen[id] = true;
-    var wrap = document.createElement('div');
-    wrap.className = 'hn';
-    var s = document.createElement('span');
-    s.textContent = number;
-    wrap.appendChild(s);
-    L.marker([lat, lon], {
-      icon: L.divIcon({ html: wrap, className: '', iconSize: [0, 0] }),
-      interactive: false
-    }).addTo(houseLayer);
+  function updateStatus() {
+    if (!located) return;
+    statusEl.textContent = map.getZoom() < 18 ? 'Zoom in to see house numbers' : 'Live location';
   }
-
-  var servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-  function overpass(q, i) {
-    i = i || 0;
-    var ctl = new AbortController();
-    var t = setTimeout(function () { ctl.abort(); }, 10000);
-    return fetch(servers[i], {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'data=' + encodeURIComponent(q),
-      signal: ctl.signal
-    })
-    .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error('bad'); return r.json(); })
-    .catch(function (e) {
-      clearTimeout(t);
-      if (i + 1 < servers.length) return overpass(q, i + 1);
-      throw e;
-    });
-  }
-
-  function loadHouses(lat, lon) {
-    var q = '[out:json][timeout:15];(' +
-      'node["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
-      'way["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
-      ');out center tags;';
-    statusEl.textContent = 'Loading house numbers…';
-    overpass(q)
-    .then(function (d) {
-      var n = 0;
-      d.elements.forEach(function (el) {
-        var num = el.tags && el.tags['addr:housenumber'];
-        var la = el.lat !== undefined ? el.lat : (el.center && el.center.lat);
-        var lo = el.lon !== undefined ? el.lon : (el.center && el.center.lon);
-        if (num && la !== undefined && lo !== undefined) { addHouse(el.type + el.id, la, lo, num); n++; }
-      });
-      statusEl.textContent = n + ' house numbers nearby';
-    })
-    .catch(function () { statusEl.textContent = 'House data busy. Tap here to retry'; });
-  }
+  map.on('zoomend', updateStatus);
 
   function onPos(p) {
-    var lat = p.coords.latitude, lon = p.coords.longitude;
-    lastPos = [lat, lon];
+    lastPos = [p.coords.latitude, p.coords.longitude];
+    located = true;
     userDot.setLatLng(lastPos).addTo(map);
     accuracy.setLatLng(lastPos).setRadius(p.coords.accuracy).addTo(map);
     if (!centered) { centered = true; map.setView(lastPos, 18); }
-    if (!lastFetch || map.distance(lastFetch, lastPos) > 60) {
-      lastFetch = lastPos;
-      loadHouses(lat, lon);
-    }
+    updateStatus();
   }
   function onErr() { statusEl.textContent = 'Allow location access in Safari settings'; }
 
@@ -151,10 +188,8 @@
   } else {
     statusEl.textContent = 'Location not supported';
   }
-
-  statusEl.onclick = function () { if (lastPos) loadHouses(lastPos[0], lastPos[1]); };
   document.getElementById('locate').onclick = function () {
-    if (lastPos) map.setView(lastPos, 18);
+    if (lastPos) map.setView(lastPos, Math.max(map.getZoom(), 18));
   };
 </script>
 </body>

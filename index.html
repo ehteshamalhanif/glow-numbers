@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Glow Numbers">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#141820">
+<title>Glow Numbers</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #141820; }
+  #map { position: fixed; inset: 0; background: #141820; }
+  .bar {
+    position: fixed; left: 0; right: 0; z-index: 1000;
+    display: flex; gap: 8px; justify-content: space-between; align-items: center;
+    padding: 10px 12px; pointer-events: none;
+    top: env(safe-area-inset-top, 0px);
+  }
+  .bar > * { pointer-events: auto; }
+  .chip, button {
+    font: 500 14px -apple-system, system-ui, sans-serif;
+    border: 0; border-radius: 999px; padding: 9px 14px;
+    background: rgba(30,35,44,.92); color: #ffe9a8;
+  }
+  button.on { background: #ffb84d; color: #412402; }
+  .bottom {
+    position: fixed; z-index: 1000; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  }
+  .hn { position: relative; }
+  .hn span {
+    position: absolute; transform: translate(-50%, -50%);
+    color: #fff3c4; font: 800 18px -apple-system, system-ui, sans-serif; white-space: nowrap;
+    text-shadow: 0 0 3px #ffd54a, 0 0 8px #ffa726, 0 0 16px #ff9800;
+  }
+  .leaflet-container.day .hn span { color: #7a4b00; text-shadow: none; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="bar">
+  <div class="chip" id="status">Finding your location…</div>
+  <button id="glow">Glow</button>
+</div>
+<div class="bottom"><button id="locate">Locate me</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+  var map = L.map('map', { zoomControl: false }).setView([49.2827, -123.1207], 18);
+
+  var darkTiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 20, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO'
+  });
+  var lightTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap'
+  });
+
+  var houseLayer = L.layerGroup();
+  var seen = {};
+  var glowOn = (function () { var h = new Date().getHours(); return h >= 19 || h < 6; })();
+
+  var statusEl = document.getElementById('status');
+  var glowBtn = document.getElementById('glow');
+
+  function applyMode() {
+    if (glowOn) {
+      if (map.hasLayer(lightTiles)) map.removeLayer(lightTiles);
+      darkTiles.addTo(map);
+      houseLayer.addTo(map);
+      map.getContainer().classList.remove('day');
+    } else {
+      if (map.hasLayer(darkTiles)) map.removeLayer(darkTiles);
+      lightTiles.addTo(map);
+      houseLayer.addTo(map);
+      map.getContainer().classList.add('day');
+    }
+    glowBtn.className = glowOn ? 'on' : '';
+    glowBtn.textContent = glowOn ? 'Glow on' : 'Glow off';
+  }
+  glowBtn.onclick = function () { glowOn = !glowOn; applyMode(); };
+  applyMode();
+
+  var userDot = L.circleMarker([0, 0], {
+    radius: 8, color: '#fff', weight: 3, fillColor: '#378ADD', fillOpacity: 1
+  });
+  var accuracy = L.circle([0, 0], { radius: 20, color: '#378ADD', weight: 1, fillOpacity: 0.12 });
+
+  var lastFetch = null;
+  var centered = false;
+  var lastPos = null;
+
+  function addHouse(id, lat, lon, number) {
+    if (seen[id]) return;
+    seen[id] = true;
+    var wrap = document.createElement('div');
+    wrap.className = 'hn';
+    var s = document.createElement('span');
+    s.textContent = number;
+    wrap.appendChild(s);
+    L.marker([lat, lon], {
+      icon: L.divIcon({ html: wrap, className: '', iconSize: [0, 0] }),
+      interactive: false
+    }).addTo(houseLayer);
+  }
+
+  function loadHouses(lat, lon) {
+    var q = '[out:json][timeout:15];(' +
+      'node["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
+      'way["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
+      ');out center;';
+    statusEl.textContent = 'Loading house numbers…';
+    fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(q)
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var n = 0;
+      d.elements.forEach(function (el) {
+        var num = el.tags && el.tags['addr:housenumber'];
+        var la = el.lat !== undefined ? el.lat : (el.center && el.center.lat);
+        var lo = el.lon !== undefined ? el.lon : (el.center && el.center.lon);
+        if (num && la !== undefined && lo !== undefined) { addHouse(el.type + el.id, la, lo, num); n++; }
+      });
+      statusEl.textContent = n + ' house numbers nearby';
+    })
+    .catch(function () { statusEl.textContent = 'Could not load house numbers'; });
+  }
+
+  function onPos(p) {
+    var lat = p.coords.latitude, lon = p.coords.longitude;
+    lastPos = [lat, lon];
+    userDot.setLatLng(lastPos).addTo(map);
+    accuracy.setLatLng(lastPos).setRadius(p.coords.accuracy).addTo(map);
+    if (!centered) { centered = true; map.setView(lastPos, 18); }
+    if (!lastFetch || map.distance(lastFetch, lastPos) > 60) {
+      lastFetch = lastPos;
+      loadHouses(lat, lon);
+    }
+  }
+  function onErr() { statusEl.textContent = 'Allow location access in Safari settings'; }
+
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 5000 });
+  } else {
+    statusEl.textContent = 'Location not supported';
+  }
+
+  document.getElementById('locate').onclick = function () {
+    if (lastPos) map.setView(lastPos, 18);
+  };
+</script>
+</body>
+</html>

@@ -35,6 +35,7 @@
     text-shadow: 0 0 3px #ffd54a, 0 0 8px #ffa726, 0 0 16px #ff9800;
   }
   .leaflet-container.day .hn span { color: #7a4b00; text-shadow: none; }
+  .leaflet-container.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.8) contrast(.9) saturate(.6); }
 </style>
 </head>
 <body>
@@ -49,12 +50,9 @@
 <script>
   var map = L.map('map', { zoomControl: false }).setView([49.2827, -123.1207], 18);
 
-  var darkTiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 20, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO'
-  });
-  var lightTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; OpenStreetMap'
-  });
+  }).addTo(map);
 
   var houseLayer = L.layerGroup();
   var seen = {};
@@ -64,17 +62,9 @@
   var glowBtn = document.getElementById('glow');
 
   function applyMode() {
-    if (glowOn) {
-      if (map.hasLayer(lightTiles)) map.removeLayer(lightTiles);
-      darkTiles.addTo(map);
-      houseLayer.addTo(map);
-      map.getContainer().classList.remove('day');
-    } else {
-      if (map.hasLayer(darkTiles)) map.removeLayer(darkTiles);
-      lightTiles.addTo(map);
-      houseLayer.addTo(map);
-      map.getContainer().classList.add('day');
-    }
+    houseLayer.addTo(map);
+    map.getContainer().classList.toggle('night', glowOn);
+    map.getContainer().classList.toggle('day', !glowOn);
     glowBtn.className = glowOn ? 'on' : '';
     glowBtn.textContent = glowOn ? 'Glow on' : 'Glow off';
   }
@@ -104,18 +94,32 @@
     }).addTo(houseLayer);
   }
 
+  var servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  function overpass(q, i) {
+    i = i || 0;
+    var ctl = new AbortController();
+    var t = setTimeout(function () { ctl.abort(); }, 12000);
+    return fetch(servers[i], {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(q),
+      signal: ctl.signal
+    })
+    .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error('bad'); return r.json(); })
+    .catch(function (e) {
+      clearTimeout(t);
+      if (i + 1 < servers.length) return overpass(q, i + 1);
+      throw e;
+    });
+  }
+
   function loadHouses(lat, lon) {
     var q = '[out:json][timeout:15];(' +
       'node["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
       'way["addr:housenumber"](around:150,' + lat + ',' + lon + ');' +
       ');out center;';
     statusEl.textContent = 'Loading house numbers…';
-    fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'data=' + encodeURIComponent(q)
-    })
-    .then(function (r) { return r.json(); })
+    overpass(q)
     .then(function (d) {
       var n = 0;
       d.elements.forEach(function (el) {

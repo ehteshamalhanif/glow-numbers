@@ -112,8 +112,9 @@
   function colorProps(ring) {
     var base;
     if (palettes[pi].mixed) {
-      var h = (Math.round(ring[0][0] * 1e5) * 31 + Math.round(ring[0][1] * 1e5)) >>> 0;
-      base = MIX[h % MIX.length];
+      var hx = Math.round(ring[0][0] * 1e5), hy = Math.round(ring[0][1] * 1e5);
+      var h = (Math.imul(hx, 73856093) ^ Math.imul(hy, 19349663)) >>> 0;
+      base = MIX[(h >>> 7) % MIX.length];
     } else {
       base = palettes[pi].c;
     }
@@ -173,7 +174,7 @@
 
   function updateStatus() {
     if (!map || !userPos || errMsg) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v11';
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v12';
   }
 
   glowBtn.onclick = function () {
@@ -234,6 +235,10 @@
       { id: 'hl-edge', type: 'line', source: 'hl',
         layout: { 'line-join': 'round' },
         paint: { 'line-color': ['get', 'edge'], 'line-width': 1.5 } },
+      { id: 'streets', type: 'symbol', source: src, 'source-layer': 'transportation_name', minzoom: 14,
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']],
+                  'text-font': F.bold, 'text-size': zSize(13, 19), 'text-letter-spacing': 0.04 },
+        paint: { 'text-color': '#e8edf4', 'text-halo-color': '#0e1218', 'text-halo-width': 2.2 } },
       { id: 'hn-glow', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16, filter: NONE,
         layout: { 'text-field': ['get', 'housenumber'], 'text-font': F.bold, 'text-size': zSize(16, 30), 'text-allow-overlap': true, 'text-ignore-placement': true },
         paint: { 'text-color': '#0a0f18', 'text-halo-color': '#ffffff', 'text-halo-width': 2.5 } },
@@ -251,7 +256,7 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
-      statusEl.textContent = userPos ? 'Live location · v11' : 'Finding your location…';
+      statusEl.textContent = userPos ? 'Live location · v12' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);

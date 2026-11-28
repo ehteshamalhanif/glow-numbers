@@ -174,7 +174,7 @@
 
   function updateStatus() {
     if (!map || !userPos || errMsg) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v13';
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v14';
   }
 
   glowBtn.onclick = function () {
@@ -258,7 +258,7 @@
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
       addVehicle();
-      statusEl.textContent = userPos ? 'Live location · v13' : 'Finding your location…';
+      statusEl.textContent = userPos ? 'Live location · v14' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);
@@ -272,19 +272,20 @@
     if (userPos && !centered) { centered = true; map.jumpTo({ center: [userPos.lng, userPos.lat], zoom: 19 }); }
   }
 
-  // Generic red-and-white delivery truck, top-down view, nose pointing up (north).
+  // White cargo van with a red swoosh and blue stripe, top-down view, nose pointing up (north).
   var TRUCK_SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="128" viewBox="0 0 64 128">' +
-    '<ellipse cx="32" cy="72" rx="30" ry="54" fill="#000" fill-opacity="0.35"/>' +
-    '<rect x="9" y="42" width="46" height="80" rx="6" fill="#f4f4f2" stroke="#b9b9b5" stroke-width="2"/>' +
-    '<rect x="9" y="70" width="46" height="14" fill="#d52b1e"/>' +
-    '<rect x="15" y="50" width="34" height="3" rx="1.5" fill="#d9d9d5"/>' +
-    '<rect x="15" y="104" width="34" height="3" rx="1.5" fill="#d9d9d5"/>' +
-    '<rect x="5" y="16" width="8" height="10" rx="2" fill="#d52b1e" stroke="#fff" stroke-width="1.5"/>' +
-    '<rect x="51" y="16" width="8" height="10" rx="2" fill="#d52b1e" stroke="#fff" stroke-width="1.5"/>' +
-    '<rect x="12" y="6" width="40" height="42" rx="12" fill="#d52b1e" stroke="#ffffff" stroke-width="2.5"/>' +
-    '<rect x="17" y="16" width="30" height="13" rx="5" fill="#16222f"/>' +
-    '<rect x="21" y="34" width="22" height="6" rx="3" fill="#a81f15"/>' +
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="136" viewBox="0 0 64 136">' +
+    '<defs><clipPath id="r"><rect x="14" y="48" width="36" height="76" rx="5"/></clipPath></defs>' +
+    '<ellipse cx="32" cy="70" rx="31" ry="62" fill="#000" fill-opacity="0.35"/>' +
+    '<rect x="6" y="20" width="5" height="16" rx="2" fill="#1c1c1c"/><rect x="53" y="20" width="5" height="16" rx="2" fill="#1c1c1c"/>' +
+    '<rect x="6" y="98" width="5" height="16" rx="2" fill="#1c1c1c"/><rect x="53" y="98" width="5" height="16" rx="2" fill="#1c1c1c"/>' +
+    '<rect x="10" y="4" width="44" height="128" rx="13" fill="#f7f7f5" stroke="#bdbdb8" stroke-width="2"/>' +
+    '<path d="M16 42 L19 23 Q32 18 45 23 L48 42 Z" fill="#16222f"/>' +
+    '<rect x="5" y="38" width="7" height="9" rx="2" fill="#222"/><rect x="52" y="38" width="7" height="9" rx="2" fill="#222"/>' +
+    '<rect x="14" y="48" width="36" height="76" rx="5" fill="#ffffff" stroke="#d4d4cf" stroke-width="1.5"/>' +
+    '<g clip-path="url(#r)"><polygon points="10,98 54,64 54,84 10,120" fill="#d52b1e"/>' +
+    '<polygon points="10,120 54,84 54,91 10,128" fill="#1f3a8a"/></g>' +
+    '<rect x="15" y="127" width="7" height="3" rx="1.5" fill="#d52b1e"/><rect x="42" y="127" width="7" height="3" rx="1.5" fill="#d52b1e"/>' +
     '</svg>';
 
   var heading = 0;
@@ -297,7 +298,7 @@
   }
 
   function addVehicle() {
-    var img = new Image(64, 128);
+    var img = new Image(64, 136);
     img.onload = function () {
       try { map.addImage('truck', img, { pixelRatio: 2 }); } catch (e) {}
       map.addLayer({ id: 'me-truck', type: 'symbol', source: 'me',

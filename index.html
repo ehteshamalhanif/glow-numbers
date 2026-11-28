@@ -174,7 +174,7 @@
 
   function updateStatus() {
     if (!map || !userPos || errMsg) return;
-    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v12';
+    statusEl.textContent = map.getZoom() < 17 ? 'Zoom in to see house numbers' : 'Live location · v13';
   }
 
   glowBtn.onclick = function () {
@@ -247,6 +247,7 @@
     ];
     style.sources.ring = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
     style.sources.hl = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+    style.sources.me = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
     srcName = src;
     delete style.sprite;
 
@@ -256,7 +257,8 @@
     });
     map.touchZoomRotate.disableRotation();
     map.on('load', function () {
-      statusEl.textContent = userPos ? 'Live location · v12' : 'Finding your location…';
+      addVehicle();
+      statusEl.textContent = userPos ? 'Live location · v13' : 'Finding your location…';
       updateGlow();
     });
     map.on('zoomend', updateStatus);
@@ -267,12 +269,55 @@
       if (er && !er.status) { errMsg = 'Map error: ' + String(er.message || er).slice(0, 70); statusEl.textContent = errMsg; }
     });
 
-    var el = document.createElement('div'); el.className = 'me';
-    window.meMarker = new maplibregl.Marker({ element: el });
-    if (userPos) {
-      window.meMarker.setLngLat([userPos.lng, userPos.lat]).addTo(map);
-      if (!centered) { centered = true; map.jumpTo({ center: [userPos.lng, userPos.lat], zoom: 19 }); }
-    }
+    if (userPos && !centered) { centered = true; map.jumpTo({ center: [userPos.lng, userPos.lat], zoom: 19 }); }
+  }
+
+  // Generic red-and-white delivery truck, top-down view, nose pointing up (north).
+  var TRUCK_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="128" viewBox="0 0 64 128">' +
+    '<ellipse cx="32" cy="72" rx="30" ry="54" fill="#000" fill-opacity="0.35"/>' +
+    '<rect x="9" y="42" width="46" height="80" rx="6" fill="#f4f4f2" stroke="#b9b9b5" stroke-width="2"/>' +
+    '<rect x="9" y="70" width="46" height="14" fill="#d52b1e"/>' +
+    '<rect x="15" y="50" width="34" height="3" rx="1.5" fill="#d9d9d5"/>' +
+    '<rect x="15" y="104" width="34" height="3" rx="1.5" fill="#d9d9d5"/>' +
+    '<rect x="5" y="16" width="8" height="10" rx="2" fill="#d52b1e" stroke="#fff" stroke-width="1.5"/>' +
+    '<rect x="51" y="16" width="8" height="10" rx="2" fill="#d52b1e" stroke="#fff" stroke-width="1.5"/>' +
+    '<rect x="12" y="6" width="40" height="42" rx="12" fill="#d52b1e" stroke="#ffffff" stroke-width="2.5"/>' +
+    '<rect x="17" y="16" width="30" height="13" rx="5" fill="#16222f"/>' +
+    '<rect x="21" y="34" width="22" height="6" rx="3" fill="#a81f15"/>' +
+    '</svg>';
+
+  var heading = 0;
+  function updateMe() {
+    if (!map || !userPos || !map.getSource('me')) return;
+    map.getSource('me').setData({
+      type: 'Feature', properties: { heading: heading },
+      geometry: { type: 'Point', coordinates: [userPos.lng, userPos.lat] }
+    });
+  }
+
+  function addVehicle() {
+    var img = new Image(64, 128);
+    img.onload = function () {
+      try { map.addImage('truck', img, { pixelRatio: 2 }); } catch (e) {}
+      map.addLayer({ id: 'me-truck', type: 'symbol', source: 'me',
+        layout: {
+          'icon-image': 'truck',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 17, 0.28, 18, 0.3, 19, 0.5, 20, 0.95, 21, 1.8],
+          'icon-rotate': ['get', 'heading'],
+          'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true
+        } }, 'streets');
+      updateMe();
+    };
+    img.onerror = function () {
+      map.addLayer({ id: 'me-dot', type: 'circle', source: 'me',
+        paint: { 'circle-radius': 9, 'circle-color': '#378ADD', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } }, 'streets');
+      updateMe();
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(TRUCK_SVG);
   }
 
   fetch('https://tiles.openfreemap.org/styles/liberty')
@@ -283,7 +328,9 @@
   function onPos(p) {
     userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
     if (!map) return;
-    if (window.meMarker) window.meMarker.setLngLat([userPos.lng, userPos.lat]).addTo(map);
+    var hd = p.coords.heading;
+    if (typeof hd === 'number' && !isNaN(hd)) heading = hd;
+    updateMe();
     if (!centered) { centered = true; map.jumpTo({ center: [userPos.lng, userPos.lat], zoom: 19 }); }
     updateGlow();
     updateStatus();
